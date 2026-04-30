@@ -1,16 +1,4 @@
-"""
-app.py
-======
-Streamlit web interface for the Protein Disorder-to-Function Linker.
-
-Features:
-  - Tab 1: Single Protein Analysis (interactive Plotly chart + linear map + PTM table)
-  - Tab 2: Multi-Protein Comparison (side-by-side bar chart + ranked table)
-  - Tab 3: About / methodology
-
-Run with:
-    streamlit run app.py
-"""
+"""Streamlit interface for the Protein Disorder-to-Function Linker."""
 
 import streamlit as st
 import pandas as pd
@@ -23,16 +11,12 @@ from main    import run_pipeline
 from compare import compare_proteins, build_comparison_plotly
 from visualizer import build_plotly_figure
 
-# ── Page config ───────────────────────────────────────────────────────────────
-
 st.set_page_config(
     page_title="Protein Disorder-to-Function Linker",
     page_icon="🧬",
     layout="wide",
     initial_sidebar_state="expanded",
 )
-
-# ── Custom CSS ────────────────────────────────────────────────────────────────
 
 st.markdown("""
 <style>
@@ -115,8 +99,6 @@ st.markdown("""
 """, unsafe_allow_html=True)
 
 
-# ── Sidebar ───────────────────────────────────────────────────────────────────
-
 with st.sidebar:
     st.markdown("## 🧬 Disorder Linker")
     st.markdown("---")
@@ -143,14 +125,7 @@ with st.sidebar:
     st.caption("CMPS 297AF · Path A · Bioinformatics Tool")
 
 
-# ── Main tabs ─────────────────────────────────────────────────────────────────
-
 tab1, tab2, tab3 = st.tabs(["🔬 Single Protein", "📊 Compare Proteins", "📖 About"])
-
-
-# ══════════════════════════════════════════════════════════════════════════════
-#  TAB 1: Single Protein Analysis
-# ══════════════════════════════════════════════════════════════════════════════
 
 with tab1:
     st.markdown("### Single Protein Disorder Analysis")
@@ -175,6 +150,7 @@ with tab1:
                     fetch_plddt=fetch_af,
                     save_json=False,
                     save_csv=False,
+                    disorder_threshold=threshold,
                 )
 
             if result is None:
@@ -184,9 +160,14 @@ with tab1:
                 summary  = scored["summary"]
                 residues = result["integrated_data"]
                 clusters = scored.get("clusters", [])
+                disorder_metadata = result.get("disorder_metadata", {})
 
-                # ── Protein header card ───────────────────────────────────────
                 st.success(f"✅ Analysis complete for **{result['name']}**")
+                if disorder_metadata.get("is_mock"):
+                    st.warning(
+                        "Disorder scores are mock fallback values, not live IUPred3 output. "
+                        f"Reason: {disorder_metadata.get('reason', 'Unavailable')}"
+                    )
 
                 if result.get("gene_name") or result.get("organism"):
                     st.caption(
@@ -194,11 +175,10 @@ with tab1:
                         f"Organism: *{result.get('organism','—')}*"
                     )
 
-                # ── Metrics row ───────────────────────────────────────────────
                 m1, m2, m3, m4, m5 = st.columns(5)
                 metrics = [
                     (m1, "Length",                             f"{result['length']:,}", "aa"),
-                    (m2, "% IDR (\u22650.5)",                       f"{summary.get('pct_disordered',0):.1f}", "%"),
+                    (m2, f"% IDR (\u2265{threshold:g})",       f"{summary.get('pct_disordered',0):.1f}", "%"),
                     (m3, "UniProt variant positions in IDRs",  str(summary.get("n_mutations_in_idr", 0)), ""),
                     (m4, "PTM Sites in IDRs",                  str(summary.get("n_ptm_in_idr", 0)), ""),
                     (m5, "Variant-Dense Windows",              str(summary.get("n_variant_dense_windows", 0)), ""),
@@ -213,19 +193,18 @@ with tab1:
 
                 st.markdown("")
 
-                # ── Interpretation guide ──────────────────────────────────────
                 with st.expander("❓ What do these numbers mean?", expanded=False):
-                    st.markdown("""
+                    st.markdown(f"""
 | Metric | Meaning |
 |--------|---------|
-| **% IDR (≥0.5)** | Percentage of residues predicted as intrinsically disordered by IUPred3 (score ≥ 0.5). Higher = more disordered protein. |
+| **% IDR (≥{threshold:g})** | Percentage of residues predicted as intrinsically disordered by IUPred3 at the current threshold. Higher = more disordered protein. |
 | **UniProt variant/mutagenesis-annotated IDR residues** | Number of residue positions inside IDRs that carry a UniProt *Natural variant* or *Mutagenesis* annotation. **Source: UniProt only — not COSMIC or gnomAD.** |
 | **PTM Sites in IDRs** | Phosphorylation, glycosylation, ubiquitination, and other post-translational modification sites (UniProt) that fall within disordered regions. IDR-enriched PTMs are often regulatory switches. |
 | **Variant-Dense UniProt Annotation Windows** | Contiguous local 15-residue windows with ≥3 UniProt variant or mutagenesis-annotated positions. This reflects UniProt annotation density only and does not represent somatic cancer mutation recurrence. Treat as hypothesis-generating regions, not validated mutation hotspots. |
 
 **Disorder score interpretation (IUPred3):**
-- Score **≥ 0.5** → predicted Intrinsically Disordered Region (IDR)
-- Score **< 0.5** → predicted ordered / structured region
+- Score **≥ {threshold:g}** → predicted Intrinsically Disordered Region (IDR)
+- Score **< {threshold:g}** → predicted ordered / structured region
 
 **AlphaFold pLDDT (if shown):**
 - Displayed as a normalized disorder proxy: `(100 − pLDDT) / 100`
@@ -234,7 +213,6 @@ with tab1:
 - Concordance between IUPred3 and AlphaFold strengthens IDR calls.
                     """)
 
-                # ── Interactive Plotly chart ───────────────────────────────────
                 st.markdown('<div class="section-header">Disorder Profile (Interactive)</div>',
                             unsafe_allow_html=True)
                 fig = build_plotly_figure(
@@ -245,14 +223,11 @@ with tab1:
                 )
                 st.plotly_chart(fig, width="stretch")
 
-                # ── Linear map ────────────────────────────────────────────────
                 if os.path.exists(result.get("linear_map_file", "")):
                     st.markdown('<div class="section-header">Linear Protein Map</div>',
                                 unsafe_allow_html=True)
                     st.image(result["linear_map_file"], width="stretch")
 
-                # ── Variant-dense UniProt annotation windows ───────────────────
-                total_variants = summary.get('n_mutations_in_idr', 0) + summary.get('n_disordered', 0) - summary.get('n_disordered', 0)
                 total_annot    = sum(1 for r in residues if r.get('mutation'))
                 idr_annot      = summary.get('n_mutations_in_idr', 0)
                 if clusters:
@@ -281,7 +256,6 @@ with tab1:
                     )
                     st.markdown("")
 
-                # ── PTM analysis ──────────────────────────────────────────────
                 ptm_in_idr = scored.get("ptm_in_idr", [])
                 if ptm_in_idr:
                     st.markdown('<div class="section-header">PTM Sites in IDRs (UniProt Modified residue, Glycosylation, Lipidation)</div>',
@@ -297,7 +271,6 @@ with tab1:
                     ])
                     st.dataframe(ptm_df, width="stretch", hide_index=True)
 
-                # ── AlphaFold concordance ─────────────────────────────────────
                 n_conc = summary.get("n_concordant_idr", 0)
                 n_dis  = summary.get("n_disordered", 0)
                 if n_conc > 0:
@@ -308,7 +281,6 @@ with tab1:
                         f"high-confidence IDR calls."
                     )
 
-                # ── Top hotspot region ────────────────────────────────────────
                 if summary.get("top_idr_mutation_region"):
                     s, e = summary["top_idr_mutation_region"]
                     st.markdown(
@@ -317,7 +289,6 @@ with tab1:
                     )
                     st.markdown("")
 
-                # ── Mutation data source note ─────────────────────────────────────────
                 st.caption(
                     "⚠️ **Mutation data source:** UniProt REST API — "
                     "*Natural variant* (germline SNPs, ClinVar-linked) and *Mutagenesis* "
@@ -325,7 +296,6 @@ with tab1:
                     "**Somatic mutations (COSMIC) and population variants (gnomAD) are NOT included.**"
                 )
 
-                # ── Statistical enrichment analysis ───────────────────────────────────
                 enrichment = result.get("enrichment", {})
                 if enrichment:
                     st.markdown('<div class="section-header">&#x1F4CA; Statistical Validation &#8212; Fisher Exact Test</div>',
@@ -374,12 +344,10 @@ with tab1:
                     st.caption(f"⚠️ **DFLS disclaimer:** {enrichment.get('dfls_disclaimer','')}")
                     st.markdown("")
 
-                # ── Export buttons ────────────────────────────────────────────
                 st.markdown('<div class="section-header">Export Results</div>',
                             unsafe_allow_html=True)
                 ec1, ec2, ec3 = st.columns(3)
 
-                # JSON export
                 import json
                 json_data = json.dumps({
                     "accession":   result["accession"],
@@ -387,6 +355,8 @@ with tab1:
                     "gene_name":   result.get("gene_name", ""),
                     "organism":    result.get("organism", ""),
                     "length":      result["length"],
+                    "disorder_threshold": result.get("disorder_threshold", threshold),
+                    "disorder_metadata": result.get("disorder_metadata", {}),
                     "summary":     scored["summary"],
                     "clusters":    scored.get("clusters", []),
                 }, indent=2)
@@ -395,7 +365,6 @@ with tab1:
                                     file_name=f"{result['accession']}_results.json",
                                     mime="application/json")
 
-                # CSV export (per-residue)
                 csv_rows = []
                 for r in residues:
                     csv_rows.append({
@@ -413,7 +382,6 @@ with tab1:
                                     file_name=f"{result['accession']}_residues.csv",
                                     mime="text/csv")
 
-                # Plot PNG
                 if os.path.exists(result["plot_file"]):
                     with open(result["plot_file"], "rb") as f:
                         ec3.download_button("⬇ Download Plot",
@@ -421,16 +389,11 @@ with tab1:
                                             file_name=os.path.basename(result["plot_file"]),
                                             mime="image/png")
 
-                # ── Full residue table (optional) ─────────────────────────────
                 if show_csv:
                     st.markdown('<div class="section-header">Per-Residue Data</div>',
                                 unsafe_allow_html=True)
                     st.dataframe(csv_df, width="stretch", hide_index=True)
 
-
-# ══════════════════════════════════════════════════════════════════════════════
-#  TAB 2: Multi-Protein Comparison
-# ══════════════════════════════════════════════════════════════════════════════
 
 with tab2:
     st.markdown("### Multi-Protein Comparative Analysis")
@@ -454,7 +417,10 @@ with tab2:
         else:
             with st.spinner(f"Analyzing {len(raw_acc)} proteins…"):
                 rows = compare_proteins(
-                    raw_acc, verbose=False, fetch_plddt=fetch_af
+                    raw_acc,
+                    verbose=False,
+                    fetch_plddt=fetch_af,
+                    disorder_threshold=threshold,
                 )
 
             if not rows:
@@ -462,13 +428,11 @@ with tab2:
             else:
                 st.success(f"✅ Compared {len(rows)} proteins successfully.")
 
-                # ── Interactive comparison chart ──────────────────────────────
                 st.markdown('<div class="section-header">Comparison Chart</div>',
                             unsafe_allow_html=True)
                 cmp_fig = build_comparison_plotly(rows)
                 st.plotly_chart(cmp_fig, width="stretch")
 
-                # ── Ranked table ──────────────────────────────────────────────
                 st.markdown('<div class="section-header">Ranked Summary Table</div>',
                             unsafe_allow_html=True)
                 table_df = pd.DataFrame([
@@ -486,7 +450,6 @@ with tab2:
                 ])
                 st.dataframe(table_df, width="stretch", hide_index=True)
 
-                # ── Individual plots ──────────────────────────────────────────
                 st.markdown('<div class="section-header">Individual Disorder Profiles</div>',
                             unsafe_allow_html=True)
                 for r in rows:
@@ -496,7 +459,6 @@ with tab2:
                         if os.path.exists(r.get("linear_map_file", "")):
                             st.image(r["linear_map_file"], width="stretch")
 
-                # ── Comparison CSV download ───────────────────────────────────
                 cmp_df = pd.DataFrame(rows)
                 st.download_button(
                     "⬇ Download Comparison CSV",
@@ -505,10 +467,6 @@ with tab2:
                     mime="text/csv",
                 )
 
-
-# ══════════════════════════════════════════════════════════════════════════════
-#  TAB 3: About
-# ══════════════════════════════════════════════════════════════════════════════
 
 with tab3:
     st.markdown("## About This Tool")

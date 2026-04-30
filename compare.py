@@ -1,19 +1,4 @@
-"""
-compare.py
-==========
-Multi-protein comparative analysis module.
-
-Given a list of UniProt accessions, runs the full pipeline on each and
-produces a side-by-side comparison:
-  - Bar chart: % disordered, % functional in IDR, # PTM in IDR, # clusters
-  - Ranked comparison table (CSV)
-  - Scatter plot: % IDR vs # UniProt variant annotations in IDRs
-
-Usage:
-    python compare.py P04637 P37840 P46527
-    from compare import compare_proteins
-    df = compare_proteins(["P04637", "P37840", "P46527"])
-"""
+"""Multi-protein comparison helpers."""
 
 import os
 import sys
@@ -23,28 +8,14 @@ sys.path.insert(0, os.path.dirname(__file__))
 from main import run_pipeline
 
 
-# ── Main function ─────────────────────────────────────────────────────────────
-
 def compare_proteins(
     accessions: list[str],
     output_dir: str = "outputs",
     verbose: bool = True,
     fetch_plddt: bool = True,
+    disorder_threshold: float = 0.5,
 ) -> list[dict]:
-    """
-    Run the pipeline on multiple proteins and generate a comparison report.
-
-    Parameters
-    ----------
-    accessions  : list[str] – UniProt accession IDs
-    output_dir  : str       – directory for output files
-    verbose     : bool      – print progress
-    fetch_plddt : bool      – fetch AlphaFold pLDDT scores
-
-    Returns
-    -------
-    list[dict] – one summary dict per protein, sorted by % disordered
-    """
+    """Run the pipeline for several proteins and return summary rows."""
     os.makedirs(output_dir, exist_ok=True)
     rows = []
 
@@ -60,6 +31,8 @@ def compare_proteins(
             save_json=False,
             save_csv=False,
             fetch_plddt=fetch_plddt,
+            disorder_threshold=disorder_threshold,
+            output_dir=output_dir,
         )
         if result is None:
             print(f"[WARNING] Pipeline failed for {acc} — skipping.")
@@ -82,6 +55,8 @@ def compare_proteins(
             "n_concordant_idr":   s.get("n_concordant_idr", 0),
             "plot_file":          result["plot_file"],
             "linear_map_file":    result.get("linear_map_file", ""),
+            "disorder_threshold": result.get("disorder_threshold", disorder_threshold),
+            "disorder_metadata":  result.get("disorder_metadata", {}),
         })
 
     if not rows:
@@ -90,13 +65,10 @@ def compare_proteins(
 
     rows.sort(key=lambda x: x["pct_disordered"], reverse=True)
 
-    # Save comparison table
     _save_comparison_csv(rows, output_dir, verbose)
 
-    # Generate comparison bar chart
     _plot_comparison(rows, output_dir, verbose)
 
-    # Generate scatter: % IDR vs mutations in IDR
     _plot_idr_vs_mutations(rows, output_dir, verbose)
 
     if verbose:
@@ -106,17 +78,7 @@ def compare_proteins(
 
 
 def build_comparison_plotly(rows: list[dict]):
-    """
-    Build an interactive Plotly grouped bar chart for Streamlit.
-
-    Parameters
-    ----------
-    rows : list[dict] – output from compare_proteins()
-
-    Returns
-    -------
-    plotly.graph_objects.Figure
-    """
+    """Build the comparison chart for Streamlit."""
     import plotly.graph_objects as go
 
     labels = [f"{r['gene_name'] or r['accession']}" for r in rows]
@@ -168,8 +130,6 @@ def build_comparison_plotly(rows: list[dict]):
     fig.update_yaxes(showgrid=True, gridcolor="rgba(0,0,0,0.06)")
     return fig
 
-
-# ── Internal helpers ──────────────────────────────────────────────────────────
 
 def _save_comparison_csv(rows: list[dict], output_dir: str, verbose: bool) -> None:
     path = os.path.join(output_dir, "comparison_table.csv")
@@ -223,7 +183,7 @@ def _plot_comparison(rows: list[dict], output_dir: str, verbose: bool) -> None:
 
 
 def _plot_idr_vs_mutations(rows: list[dict], output_dir: str, verbose: bool) -> None:
-    """Scatter: % IDR vs mutations in IDR — do more disordered proteins have more mutations?"""
+    """Plot % IDR against UniProt variant annotations in IDRs."""
     import matplotlib.pyplot as plt
 
     fig, ax = plt.subplots(figsize=(6, 5))
@@ -265,8 +225,6 @@ def _print_comparison_table(rows: list[dict]) -> None:
               f"{r.get('n_variant_dense_windows', 0):>8}")
     print("━" * 80)
 
-
-# ── CLI entry point ───────────────────────────────────────────────────────────
 
 if __name__ == "__main__":
     args = [a for a in sys.argv[1:] if not a.startswith("--")]

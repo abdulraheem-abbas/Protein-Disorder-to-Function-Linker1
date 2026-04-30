@@ -42,8 +42,8 @@ protein_disorder_linker/
 ## ⚙️ Installation
 
 ```bash
-git clone https://github.com/your-username/protein-disorder-linker.git
-cd protein-disorder-linker
+git clone https://github.com/abdulraheem-abbas/Protein-Disorder-to-Function-Linker1.git
+cd Protein-Disorder-to-Function-Linker1
 pip install -r requirements.txt
 ```
 
@@ -57,22 +57,28 @@ pip install -r requirements.txt
 streamlit run app.py
 ```
 
-Enter any UniProt accession ID (e.g., `P04637` for TP53) and click **Run Analysis** to get an interactive view of disorder profiles, functional maps, and scored annotations.
+Enter any UniProt accession ID (e.g., `P04637` for TP53) and click **Analyze** to get an interactive view of disorder profiles, functional maps, and scored annotations.
 
 ### CLI
 
 ```bash
 # Run on TP53 (canonical human tumor suppressor)
-python main.py --uniprot P04637
+python3 main.py --uniprot P04637
+
+# Positional input also works
+python3 main.py P04637
 
 # Custom disorder threshold + save JSON output
-python main.py --uniprot P04637 --disorder-threshold 0.6 --save-json
+python3 main.py --uniprot P04637 --disorder-threshold 0.6 --save-json
 
 # Save plots to a specific directory
-python main.py --uniprot P04637 --output results/TP53/
+python3 main.py --uniprot P04637 --output results/TP53/
 
 # Skip visualization (useful for batch runs)
-python main.py --uniprot P04637 --no-plot
+python3 main.py --uniprot P04637 --no-plot
+
+# Skip AlphaFold pLDDT overlay/fetch
+python3 main.py --uniprot P04637 --no-plddt
 ```
 
 ---
@@ -92,10 +98,10 @@ UniProt Accession
 [3] integrator.py    → IDR intervals + overlap with functional features
       │
       ▼
-[4] scorer.py        → DFLS scores for sites, domains, variants
+[4] scorer.py        → IDR summary, variant-dense windows, enrichment statistics
       │
       ▼
-[5] visualizer.py    → disorder_profile.png + annotated_map.png
+[5] visualizer.py    → disorder profile + annotated linear protein map
 ```
 
 ---
@@ -104,9 +110,10 @@ UniProt Accession
 
 | File | Description |
 |------|-------------|
-| `{ACC}_disorder_profile.png` | Per-residue IUPred3 score with IDR shading and site markers |
-| `{ACC}_annotated_map.png`    | 4-track linear map: IDRs, domains, sites, variants |
-| `{ACC}_results.json`         | Full scored results (with `--save-json`) |
+| `{ACC}_plot.png` | Per-residue disorder score with IDR shading and site markers |
+| `{ACC}_linear_map.png` | 4-track linear map: IDRs, domains/motifs, variants, PTMs |
+| `{ACC}_results.json` | Full scored results (with `--save-json`) |
+| `{ACC}_residues.csv` | Per-residue integrated table (with `--save-csv`) |
 
 ---
 
@@ -120,6 +127,16 @@ UniProt Accession
 | Disease association | 15% | Boost for variants linked to disease |
 
 Scores are classified as **high** (≥ 0.75), **medium** (≥ 0.50), or **low**.
+
+The current pipeline reports residue-level IDR summaries, PTM/variant overlap,
+variant-dense UniProt annotation windows, and Fisher's exact enrichment tests.
+Legacy DFLS helper methods remain in `scorer.py`, but the active CLI/app output
+is intentionally focused on transparent count-based summaries and enrichment.
+
+If IUPred3 is unavailable, accession-based analyses fall back to deterministic
+mock disorder scores and the result metadata/UI warning marks that clearly.
+Raw sequence mode also uses mock disorder scores because the public IUPred3
+endpoint used here requires a UniProt accession.
 
 ---
 

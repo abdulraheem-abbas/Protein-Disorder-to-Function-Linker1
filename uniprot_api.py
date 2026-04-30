@@ -1,35 +1,8 @@
-"""
-uniprot_api.py
-==============
-Fetches protein data from the UniProt REST API for a given accession ID.
-Also provides build_protein_from_sequence() for raw amino-acid input.
-
-New in this version:
-  - Caches API responses to data/{accession}.json (avoids re-fetching)
-  - Extracts gene name, organism, and PTM sites as a separate layer
-  - PTM sites (phosphorylation, glycosylation, ubiquitination, etc.) are
-    returned separately from binding/active sites
-
-Returns a clean dictionary:
-    {
-        "name":          str,
-        "gene_name":     str,
-        "organism":      str,
-        "sequence":      str,
-        "length":        int,
-        "domains":       [(start, end, name), ...],
-        "motifs":        [(start, end, name), ...],
-        "binding_sites": [(position, description), ...],
-        "ptm_sites":     [(position, description), ...],
-        "mutations":     [(position, description), ...]
-    }
-"""
+"""UniProt and raw-sequence input helpers."""
 
 import json
 import os
 import requests
-
-# ── Constants ─────────────────────────────────────────────────────────────────
 
 UNIPROT_API = "https://rest.uniprot.org/uniprotkb"
 CACHE_DIR   = "data"
@@ -55,7 +28,6 @@ FIELDS = ",".join([
     "ft_mutagen",
 ])
 
-# Feature type → output bucket
 DOMAIN_TYPES   = {"Domain", "Region"}
 MOTIF_TYPES    = {"Motif", "Repeat", "Compositional bias"}
 BINDING_TYPES  = {"Binding site", "Active site"}
@@ -64,27 +36,8 @@ PTM_TYPES      = {"Modified residue", "Glycosylation", "Lipidation", "Cross-link
 MUTATION_TYPES = {"Natural variant", "Mutagenesis"}
 
 
-# ── Main function ─────────────────────────────────────────────────────────────
-
 def fetch_protein(accession: str, verbose: bool = True) -> dict:
-    """
-    Fetch and parse a UniProt entry into a clean dictionary.
-    Caches the raw JSON to data/{accession}.json to avoid re-fetching.
-
-    Parameters
-    ----------
-    accession : str  – UniProt accession e.g. "P04637"
-    verbose   : bool – Print progress logs (default: True)
-
-    Returns
-    -------
-    dict with keys: name, gene_name, organism, sequence, length,
-                    domains, motifs, binding_sites, ptm_sites, mutations
-
-    Raises
-    ------
-    ValueError – accession not found, network error, or empty sequence
-    """
+    """Fetch and parse a UniProt entry."""
     accession = accession.strip().upper()
     raw = _fetch_raw(accession, verbose=verbose)
 
@@ -112,23 +65,7 @@ def fetch_protein(accession: str, verbose: bool = True) -> dict:
 
 
 def build_protein_from_sequence(raw_input: str, name: str = "User-provided sequence") -> dict:
-    """
-    Build a protein dict from a raw amino-acid sequence or FASTA string.
-    No network call is made; annotation lists are all empty.
-
-    Parameters
-    ----------
-    raw_input : str – FASTA block OR bare amino-acid string
-    name      : str – fallback display name for bare sequences
-
-    Returns
-    -------
-    dict with the same shape as fetch_protein()
-
-    Raises
-    ------
-    ValueError – if the sequence is empty or contains non-amino-acid characters
-    """
+    """Build a protein dict from raw sequence or FASTA input."""
     from io import StringIO
     from Bio import SeqIO
     from Bio.Seq import Seq
@@ -168,21 +105,17 @@ def build_protein_from_sequence(raw_input: str, name: str = "User-provided seque
     }
 
 
-# ── HTTP + caching ────────────────────────────────────────────────────────────
-
 def _fetch_raw(accession: str, verbose: bool = True) -> dict:
-    """GET the UniProt JSON entry, using disk cache if available."""
+    """Fetch the UniProt JSON entry, using disk cache if available."""
     os.makedirs(CACHE_DIR, exist_ok=True)
     cache_path = os.path.join(CACHE_DIR, f"{accession}.json")
 
-    # Load from cache
     if os.path.exists(cache_path):
         if verbose:
             print(f"[INFO] Loading {accession} from cache ({cache_path})")
         with open(cache_path, "r") as f:
             return json.load(f)
 
-    # Fetch from UniProt
     url = f"{UNIPROT_API}/{accession}"
     try:
         resp = requests.get(
@@ -199,7 +132,6 @@ def _fetch_raw(accession: str, verbose: bool = True) -> dict:
 
     raw = resp.json()
 
-    # Save to cache
     with open(cache_path, "w") as f:
         json.dump(raw, f)
     if verbose:
@@ -208,10 +140,8 @@ def _fetch_raw(accession: str, verbose: bool = True) -> dict:
     return raw
 
 
-# ── Name / gene / organism extractors ────────────────────────────────────────
-
 def _extract_name(raw: dict) -> str:
-    """Extract the recommended protein full name, or fall back gracefully."""
+    """Extract the protein name."""
     try:
         return raw["proteinDescription"]["recommendedName"]["fullName"]["value"]
     except KeyError:
@@ -239,8 +169,6 @@ def _extract_organism(raw: dict) -> str:
     except (KeyError, TypeError):
         return ""
 
-
-# ── Feature extractors ────────────────────────────────────────────────────────
 
 def _location(feat: dict) -> tuple[int | None, int | None]:
     """Return (start, end) 1-indexed positions from a feature dict."""
@@ -293,13 +221,7 @@ def _extract_binding_sites(features: list[dict]) -> list[tuple]:
 
 
 def _extract_ptm_sites(features: list[dict]) -> list[tuple]:
-    """
-    Return [(position, description)] for PTM annotations:
-    phosphorylation, glycosylation, ubiquitination, acetylation, etc.
-
-    These are structurally separate from binding sites because IDR-enriched
-    PTMs are a key regulatory mechanism worth analyzing independently.
-    """
+    """Return [(position, description)] for PTM annotations."""
     result = []
     for feat in features:
         if feat.get("type") not in PTM_TYPES:
@@ -312,27 +234,7 @@ def _extract_ptm_sites(features: list[dict]) -> list[tuple]:
 
 
 def _extract_mutations(features: list[dict]) -> list[tuple]:
-    """
-    Return [(position, description)] for mutation annotations from UniProt.
-
-    DATA SOURCE: UniProt REST API only.
-    Included feature types:
-      - 'Natural variant'  : germline variants, SNPs, and disease-associated
-                             substitutions curated from UniProt/ClinVar/OMIM.
-      - 'Mutagenesis'      : experimentally introduced point mutations with
-                             documented functional consequences.
-
-    Filtering applied:
-      - Only features with a valid start position are included.
-      - Positions are deduplicated: if multiple annotations exist at the same
-        residue, only the first (as ordered in the UniProt response) is kept.
-      - Results are sorted by position (ascending).
-
-    NOT included (out of scope for this tool):
-      - Somatic mutations from COSMIC or TCGA
-      - Population-level variants from gnomAD or dbSNP
-      - Indels, frameshifts, or splicing variants
-    """
+    """Return one UniProt variant or mutagenesis annotation per residue."""
     seen = set()
     result = []
     for feat in features:

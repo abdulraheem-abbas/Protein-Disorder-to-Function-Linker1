@@ -1,22 +1,16 @@
-"""
-visualizer.py
-=============
-Generates all visualizations for the Protein Disorder-to-Function Linker.
+"""Static and interactive plots for residue-level results."""
 
-Functions:
-  plot_disorder(residues, ...)         – Static matplotlib disorder profile (PNG)
-  plot_linear_map(residues, ...)       – Linear protein track diagram (PNG)
-  build_plotly_figure(residues, ...)   – Interactive Plotly figure (for Streamlit)
-"""
+import os
+import tempfile
 
+os.environ.setdefault("MPLCONFIGDIR", os.path.join(tempfile.gettempdir(), "protein_linker_mpl"))
+
+import matplotlib
+matplotlib.use("Agg", force=True)
 import matplotlib.pyplot as plt
 import matplotlib.patches as mpatches
 import matplotlib.gridspec as gridspec
 
-
-# ═══════════════════════════════════════════════════════════════════════════════
-#  1. STATIC DISORDER PROFILE (matplotlib)
-# ═══════════════════════════════════════════════════════════════════════════════
 
 def plot_disorder(
     residues: list[dict],
@@ -25,67 +19,46 @@ def plot_disorder(
     threshold: float = 0.5,
     clusters: list[dict] | None = None,
 ) -> None:
-    """
-    Plot disorder scores with functional region shading, mutation markers,
-    pLDDT overlay (if available), mutation cluster highlights, and hotspots.
-
-    Parameters
-    ----------
-    residues     : list[dict] – output from integrator.integrate()
-    output_path  : str        – file path to save the PNG
-    protein_name : str        – protein name shown in the title
-    threshold    : float      – disorder cutoff line (default: 0.5)
-    clusters     : list[dict] – mutation clusters from scorer (optional)
-    """
+    """Save the disorder profile plot."""
     positions = [r["position"] for r in residues]
     scores    = [r["disorder"]  for r in residues]
     has_plddt = any(r.get("plddt") is not None for r in residues)
 
     fig, ax = plt.subplots(figsize=(14, 4.5))
 
-    # 1. Mutation cluster highlighting (orange, bottom layer)
     for cl in (clusters or []):
         ax.axvspan(cl["start"], cl["end"], color="#ff8c00", alpha=0.15, zorder=1,
                    label="_cluster")
 
-    # 2. IDR mutation cluster highlighting (yellow)
-    # Residues where disorder > threshold AND carry a UniProt variant
     hotspot_ranges = _find_hotspot_ranges(residues, threshold)
     for start, end in hotspot_ranges:
         ax.axvspan(start, end, color="yellow", alpha=0.20, zorder=1)
 
-    # 3. Functional region shading
     _shade_functional_regions(ax, residues)
 
-    # 4. AlphaFold pLDDT overlay (orange dashed line)
     if has_plddt:
         plddt_vals = [r["plddt"] if r["plddt"] is not None else 0.0 for r in residues]
         ax.plot(positions, plddt_vals, color="#e8822a", linewidth=0.9,
                 linestyle="--", alpha=0.75, label="AlphaFold pLDDT proxy (1−pLDDT/100; high = low confidence)", zorder=3)
 
-    # 5. IUPred3 disorder line
     ax.plot(positions, scores, color="#2c72b5", linewidth=1.3,
             label="IUPred3 disorder score (0=ordered, 1=disordered)", zorder=4)
 
-    # 6. Threshold line
     ax.axhline(threshold, color="#e05c5c", linewidth=1.0,
                linestyle=":", label=f"IDR threshold ({threshold}) — above = disordered", zorder=2)
 
-    # 7. Mutation markers (only where disorder > threshold)
     mut_positions = [r["position"] for r in residues if r["mutation"] and r["disorder"] > threshold]
     mut_scores    = [r["disorder"]  for r in residues if r["mutation"] and r["disorder"] > threshold]
     if mut_positions:
         ax.scatter(mut_positions, mut_scores, color="red", s=18, zorder=5,
                    label="UniProt variant in IDR (germline/experimental)")
 
-    # 8. PTM markers (purple triangles, where disorder > threshold)
     ptm_positions = [r["position"] for r in residues if r.get("ptm") and r["disorder"] > threshold]
     ptm_scores    = [r["disorder"]  for r in residues if r.get("ptm") and r["disorder"] > threshold]
     if ptm_positions:
         ax.scatter(ptm_positions, ptm_scores, color="#9b59b6", s=22,
                    marker="^", zorder=5, label="PTM site in IDR (UniProt: phospho/glyco/ubiq)")
 
-    # 9. Labels and layout
     ax.set_xlabel("Residue Position", fontsize=11)
     ax.set_ylabel("Disorder Score",   fontsize=11)
     ax.set_title(f"{protein_name} — Disorder & Functional Map", fontsize=13, fontweight="bold")
@@ -107,30 +80,13 @@ def plot_disorder(
     print(f"[INFO] Disorder plot saved → {output_path}")
 
 
-# ═══════════════════════════════════════════════════════════════════════════════
-#  2. LINEAR PROTEIN TRACK DIAGRAM (matplotlib)
-# ═══════════════════════════════════════════════════════════════════════════════
-
 def plot_linear_map(
     residues: list[dict],
     output_path: str = "linear_map.png",
     protein_name: str = "Protein",
     threshold: float = 0.5,
 ) -> None:
-    """
-    Generate a publication-style linear protein track diagram with 4 tracks:
-      Track 1: IDR regions (blue)
-      Track 2: Domains & motifs (colored rectangles)
-      Track 3: UniProt variant/mutagenesis annotations in IDRs (red ticks)
-      Track 4: PTM sites in IDRs (purple ticks)
-
-    Parameters
-    ----------
-    residues     : list[dict] – output from integrator.integrate()
-    output_path  : str        – file path to save the PNG
-    protein_name : str        – protein name shown in the title
-    threshold    : float      – disorder threshold for IDR calls
-    """
+    """Save the linear protein map."""
     length = residues[-1]["position"] if residues else 1
 
     fig = plt.figure(figsize=(14, 3.5))
@@ -154,7 +110,6 @@ def plot_linear_map(
 
     axes[-1].set_xlabel("Residue Position", fontsize=9)
 
-    # ── Track 1: IDR regions ─────────────────────────────────────────────────
     ax_idr = axes[0]
     in_idr, idr_start = False, 0
     for r in residues:
@@ -169,7 +124,6 @@ def plot_linear_map(
         ax_idr.broken_barh([(idr_start, length - idr_start + 1)], (0.1, 0.8),
                             facecolors="#4a90d9", alpha=0.7, edgecolors="none")
 
-    # ── Track 2: Domains & Motifs ─────────────────────────────────────────────
     ax_dom = axes[1]
     domain_colors = ["#e74c3c", "#2ecc71", "#f39c12", "#9b59b6", "#1abc9c", "#e67e22"]
     seen_names: dict[str, str] = {}
@@ -190,28 +144,35 @@ def plot_linear_map(
             col = seen_names[reg_name]
             ax_dom.broken_barh([(reg_start, pos - reg_start)], (0.1, 0.8),
                                 facecolors=col, alpha=0.75, edgecolors="white", linewidth=0.5)
-            # Label
             mid = reg_start + (pos - reg_start) / 2
             ax_dom.text(mid, 0.5, reg_name[:18], ha="center", va="center",
                         fontsize=5.5, color="white", fontweight="bold", clip_on=True)
             in_reg = bool(name)
             reg_start, reg_name = pos, name or ""
 
-    # ── Track 3: UniProt variant annotations in IDRs ──────────────────────────
+    if in_reg:
+        if reg_name not in seen_names:
+            seen_names[reg_name] = domain_colors[color_idx % len(domain_colors)]
+        col = seen_names[reg_name]
+        width = length - reg_start + 1
+        ax_dom.broken_barh([(reg_start, width)], (0.1, 0.8),
+                            facecolors=col, alpha=0.75, edgecolors="white", linewidth=0.5)
+        mid = reg_start + width / 2
+        ax_dom.text(mid, 0.5, reg_name[:18], ha="center", va="center",
+                    fontsize=5.5, color="white", fontweight="bold", clip_on=True)
+
     ax_mut = axes[2]
     ax_mut.set_facecolor("#fff5f5")
     for r in residues:
         if r["mutation"] and r["disorder"] >= threshold:
             ax_mut.axvline(r["position"], color="#e74c3c", linewidth=1.0, alpha=0.8)
 
-    # ── Track 4: PTM Sites in IDRs ────────────────────────────────────────────
     ax_ptm = axes[3]
     ax_ptm.set_facecolor("#f9f5ff")
     for r in residues:
         if r.get("ptm") and r["disorder"] >= threshold:
             ax_ptm.axvline(r["position"], color="#9b59b6", linewidth=1.0, alpha=0.8)
 
-    # ── Sequence ruler ────────────────────────────────────────────────────────
     for ax in axes:
         ax.axhline(0.05, color="#cccccc", linewidth=0.5, zorder=0)
 
@@ -220,40 +181,13 @@ def plot_linear_map(
     print(f"[INFO] Linear map saved → {output_path}")
 
 
-# ═══════════════════════════════════════════════════════════════════════════════
-#  3. INTERACTIVE PLOTLY FIGURE
-# ═══════════════════════════════════════════════════════════════════════════════
-
 def build_plotly_figure(
     residues: list[dict],
     protein_name: str = "Protein",
     threshold: float = 0.5,
     clusters: list[dict] | None = None,
 ) -> "go.Figure":
-    """
-    Build an interactive Plotly figure with hover details per residue.
-
-    Traces:
-      - IUPred3 disorder score line (blue)
-      - AlphaFold pLDDT disorder proxy (orange dashed, if available)
-      - Threshold line (red dotted)
-      - Mutation markers in IDRs (red dots)
-      - PTM markers in IDRs (purple triangles)
-      - Domain / Motif shading (blue/green)
-      - Hotspot spans (yellow)
-      - Mutation cluster spans (orange)
-
-    Parameters
-    ----------
-    residues     : list[dict] – output from integrator.integrate()
-    protein_name : str        – title label
-    threshold    : float      – disorder cutoff
-    clusters     : list[dict] – mutation clusters from scorer
-
-    Returns
-    -------
-    plotly.graph_objects.Figure
-    """
+    """Build the interactive Plotly figure used by Streamlit."""
     import plotly.graph_objects as go
 
     positions = [r["position"] for r in residues]
@@ -283,7 +217,6 @@ def build_plotly_figure(
 
     fig = go.Figure()
 
-    # ── Cluster spans (orange) ────────────────────────────────────────────────
     for cl in (clusters or []):
         fig.add_vrect(
             x0=cl["start"], x1=cl["end"],
@@ -293,22 +226,18 @@ def build_plotly_figure(
             annotation_font_size=9,
         )
 
-    # ── IDR mutation cluster spans (yellow) ──────────────────────────────────
     for start, end in _find_hotspot_ranges(residues, threshold):
         fig.add_vrect(
             x0=start, x1=end,
             fillcolor="rgba(255,235,0,0.18)", line_width=0,
         )
 
-    # ── Domain shading (blue) ─────────────────────────────────────────────────
     _plotly_shade_regions(fig, residues, keyword="domain",
                           color="rgba(74,144,217,0.15)", label="Domain")
 
-    # ── Motif shading (green) ─────────────────────────────────────────────────
     _plotly_shade_regions(fig, residues, keyword="motif",
                           color="rgba(76,175,80,0.15)", label="Motif")
 
-    # ── Threshold line ────────────────────────────────────────────────────────
     fig.add_hline(
         y=threshold, line_dash="dot", line_color="#e05c5c",
         line_width=1.5,
@@ -317,7 +246,6 @@ def build_plotly_figure(
         annotation_font_color="#e05c5c",
     )
 
-    # ── AlphaFold pLDDT overlay ───────────────────────────────────────────────
     if has_plddt:
         plddt_vals = [r["plddt"] if r.get("plddt") is not None else None for r in residues]
         fig.add_trace(go.Scatter(
@@ -329,17 +257,15 @@ def build_plotly_figure(
             hovertemplate="Pos %{x}<br>pLDDT proxy: %{y:.3f}<extra></extra>",
         ))
 
-    # ── IUPred3 disorder line ─────────────────────────────────────────────────
     fig.add_trace(go.Scatter(
         x=positions, y=scores,
         mode="lines",
-        name="IUPred3 disorder (≥0.5 = IDR)",
+        name=f"IUPred3 disorder (≥{threshold:g} = IDR)",
         line=dict(color="#2c72b5", width=2),
         hovertext=hover_text,
         hovertemplate="%{hovertext}<extra></extra>",
     ))
 
-    # ── Mutation markers ──────────────────────────────────────────────────────
     mut_res = [r for r in residues if r["mutation"] and r["disorder"] > threshold]
     if mut_res:
         fig.add_trace(go.Scatter(
@@ -351,7 +277,6 @@ def build_plotly_figure(
             hovertemplate="Mutation @ pos %{x}<extra></extra>",
         ))
 
-    # ── PTM markers ───────────────────────────────────────────────────────────
     ptm_res = [r for r in residues if r.get("ptm") and r["disorder"] > threshold]
     if ptm_res:
         fig.add_trace(go.Scatter(
@@ -363,7 +288,6 @@ def build_plotly_figure(
             hovertemplate="PTM @ pos %{x}<extra></extra>",
         ))
 
-    # Compute global variant counts for subtitle
     total_variants = sum(1 for r in residues if r["mutation"])
     idr_variants   = sum(1 for r in residues if r["mutation"] and r["disorder"] >= threshold)
     variant_subtitle = (
@@ -390,10 +314,6 @@ def build_plotly_figure(
 
     return fig
 
-
-# ═══════════════════════════════════════════════════════════════════════════════
-#  INTERNAL HELPERS
-# ═══════════════════════════════════════════════════════════════════════════════
 
 def _find_hotspot_ranges(
     residues: list[dict],

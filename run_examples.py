@@ -1,18 +1,4 @@
-"""
-run_examples.py
-===============
-Generates example analyses for three well-known proteins to demonstrate
-the Protein Disorder-to-Function Linker pipeline.
-
-Proteins chosen:
-  1. TP53   (P04637) — tumour suppressor; classic disordered N/C termini
-  2. SNCA   (P37840) — α-synuclein; almost entirely disordered (Parkinson's)
-  3. CDKN1B (P46527) — p27 Kip1; disordered but functionally rich (cell cycle)
-
-Outputs saved to outputs/
-  - <accession>_plot.png   : disorder + annotation visualization
-  - example_analyses.txt   : per-protein text summaries
-"""
+"""Generate example analyses for the demo proteins."""
 
 import os
 import sys
@@ -20,8 +6,6 @@ from datetime import datetime
 
 sys.path.insert(0, os.path.dirname(__file__))
 from main import run_pipeline
-
-# ── Proteins to analyse ───────────────────────────────────────────────────────
 
 EXAMPLES = [
     {
@@ -44,8 +28,6 @@ EXAMPLES = [
     },
 ]
 
-
-# ── Run ───────────────────────────────────────────────────────────────────────
 
 def main() -> None:
     os.makedirs("outputs", exist_ok=True)
@@ -82,7 +64,6 @@ def main() -> None:
         scored   = result["scored"]["summary"]
         residues = result["integrated_data"]
 
-        # ── Biopython protein properties ──────────────────────────────────────
         try:
             from Bio.SeqUtils.ProtParam import ProteinAnalysis
             analysis = ProteinAnalysis(result["integrated_data"][0]["aa"]
@@ -110,7 +91,6 @@ def main() -> None:
         print(block)
         lines.append(block)
 
-    # ── Write summary file ────────────────────────────────────────────────────
     with open(summary_path, "w") as f:
         f.write("\n".join(lines))
 
